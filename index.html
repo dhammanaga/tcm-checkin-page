@@ -38,18 +38,26 @@
   button.primary{width:100%;background:var(--accent);color:#fff;border:0;border-radius:11px;
     padding:13px;font-size:15px;font-weight:700;cursor:pointer;margin-top:6px}
   button.primary:active{transform:translateY(1px)}
+  button.primary:disabled{opacity:.6;cursor:wait}
+  .ghost{width:100%;background:#faf8f3;color:var(--accent2);border:1px solid var(--line);border-radius:11px;
+    padding:10px;font-size:13px;font-weight:600;cursor:pointer;margin-top:8px}
   .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#2b2b2b;color:#fff;
-    padding:10px 18px;border-radius:20px;font-size:13px;opacity:0;transition:.3s;pointer-events:none;z-index:99}
+    padding:10px 18px;border-radius:20px;font-size:13px;opacity:0;transition:.3s;pointer-events:none;z-index:99;max-width:90%}
   .toast.show{opacity:1}
   .danger{color:var(--danger);font-weight:700}
-  .result-box{background:#eef6f2;border:1px solid #cfe3d9;border-radius:12px;padding:12px;margin-top:12px}
+  .ok{color:var(--accent2)}
   footer{font-size:11px;color:var(--muted);text-align:center;margin:8px 0 24px;line-height:1.7}
+  table{width:100%;border-collapse:collapse;font-size:11px;margin-top:6px}
+  th,td{border:1px solid var(--line);padding:5px 3px;text-align:center}
+  th{background:#faf8f3;color:var(--muted)}
+  .hist-wrap{max-height:340px;overflow:auto}
+  .sync{font-size:11px;color:var(--accent2);text-align:right;margin-bottom:6px}
 </style>
 </head>
 <body>
 <header>
   <h1>🐱 私人中医 · 每日打卡</h1>
-  <p>基于六医会诊观察卡 · 点选即可 · 数据存入私有仓库</p>
+  <p>点选即可 · 数据自动存入 GitHub 私有仓库</p>
 </header>
 
 <div class="disclaimer">
@@ -120,88 +128,91 @@
   <label>备注<span class="hint">选填，如上火 / 胃胀 / 新不适</span></label>
   <textarea id="note" placeholder="例如：饭后腹胀、放屁较多、舌苔偏白腻…"></textarea>
 
-  <button class="primary" id="save">生成打卡文本</button>
-  <div id="resultBox" class="result-box hidden">
-    <div style="font-size:12px;color:var(--accent2);font-weight:700;margin-bottom:6px">✓ 已整理好，复制下面内容发给尊者助手，由我写入 GitHub：</div>
-    <textarea id="resultText" readonly style="min-height:150px;font-size:12px"></textarea>
-    <button class="primary" id="copyBtn" style="background:var(--accent2);margin-top:8px">📋 一键复制</button>
-  </div>
-  <p style="font-size:11px;color:var(--muted);text-align:center;margin:8px 0 0">点选后不再跳转；复制文本发给助手，我直接提交进私有仓库</p>
+  <button class="primary" id="save">提交今日记录（存入 GitHub）</button>
 </div>
 
 <div class="card">
-  <h2>📈 查看历史</h2>
-  <button class="primary" id="history" style="background:var(--accent2)">生成查询指令（发给助手查历史）</button>
+  <h2>📈 历史记录</h2>
+  <div class="sync" id="syncInfo">加载中…</div>
+  <div class="hist-wrap"><table id="histTable"><thead><tr>
+    <th>日期</th><th>便溏</th><th>汗</th><th>精神</th><th>口干</th><th>睡眠</th><th>情绪</th><th>吃药</th>
+  </tr></thead><tbody id="histBody"><tr><td colspan="8">加载中…</td></tr></tbody></table></div>
+  <button class="ghost" id="refresh">🔄 刷新历史</button>
 </div>
 
 <footer>
-  数据存入私有仓库 <b>dhammanaga/my-personal-health-library</b> 的 issue，永久保存、可检索。<br>
-  本页为静态界面，不含任何个人健康数据。
+  数据存入私有仓库 <b>dhammanaga/my-personal-health-library</b>，永久保存。<br>
+  本页不含任何个人健康数据，链接请勿外传。
 </footer>
 
 <div class="toast" id="toast"></div>
 
 <script>
 const $ = id => document.getElementById(id);
-const REPO = 'dhammanaga/my-personal-health-library';
+const API = 'https://deepseek-harness-d7eplsl43ae0ce7-1469792541.ap-shanghai.app.tcloudbase.com/api/checkin';
 function today(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function toast(msg, ms){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('show'), ms||2600); }
-function picked(name, fallback){ const el=document.querySelector('input[name='+name+']:checked'); return el?el.value:fallback; }
-function selText(id){ const el=$(id); return el.options[el.selectedIndex].text; }
-
+function picked(name, fb){ const el=document.querySelector('input[name='+name+']:checked'); return el?el.value:fb; }
+function val(id){ return $(id).value; }
 $('date').value = today();
 
-function buildBody(){
-  const meds = [...document.querySelectorAll('#meds input:checked')].map(c=>c.value).join('、') || '—';
-  const lines = [
-    '每日中医打卡',
-    '日期：' + ($('date').value || today()),
-    '',
-    '用药：' + meds,
-    '吃药次数：' + picked('dose','1 次'),
-    '',
-    '便溏：' + selText('stool'),
-    '自汗盗汗：' + selText('sweat'),
-    '精神：' + selText('energy'),
-    '口干：' + selText('thirst'),
-    '心悸：' + picked('palp','无'),
-    '睡眠：' + selText('sleep'),
-    '情绪：' + selText('mood'),
-    '光照：' + picked('light','正常拉开帘'),
-    '备注：' + ($('note').value.trim() || '—'),
-    '',
-    '⚠️ 红线：歪嘴加重/肢体麻木/言语不清→立即就医；西药勿擅自停用。'
-  ];
-  return lines.join('\n');
+function collect(){
+  return {
+    date: val('date') || today(),
+    meds: [...document.querySelectorAll('#meds input:checked')].map(c=>c.value),
+    dose: picked('dose','1 次'),
+    stool: val('stool'), sweat: val('sweat'), energy: val('energy'), thirst: val('thirst'),
+    palp: picked('palp','无'), sleep: val('sleep'), mood: val('mood'), light: picked('light','正常拉开帘'),
+    note: val('note').trim() || '—'
+  };
 }
 
-function setResultHint(txt){ const h=$('resultBox').querySelector('div'); if(h) h.textContent=txt; }
-$('save').onclick = function(){
-  const text = buildBody();
-  setResultHint('✓ 已整理好，复制下面内容发给助手，由我写入 GitHub：');
-  $('resultText').value = text;
-  $('resultBox').classList.remove('hidden');
-  $('resultBox').scrollIntoView({behavior:'smooth',block:'center'});
-  toast('已整理好，请复制发给助手');
-};
-$('copyBtn').onclick = async function(){
-  const t = $('resultText');
+$('save').onclick = async function(){
+  const btn = this;
+  const payload = collect();
+  btn.disabled = true; btn.textContent = '提交中…';
   try{
-    await navigator.clipboard.writeText(t.value);
-    toast('✓ 已复制，粘贴到对话框发给助手即可');
+    const res = await fetch(API, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if(data.ok){
+      toast((data.updated ? '✓ 已更新' : '✓ 已存入 GitHub') + ' · ' + payload.date, 3200);
+      await loadHistory();
+    } else {
+      toast('提交失败：' + (data.error?.message || data.error || '未知错误'), 4000);
+    }
   }catch(e){
-    t.select(); document.execCommand('copy');
-    toast('✓ 已复制，粘贴到对话框发给助手即可');
+    toast('网络异常：' + e.message, 4000);
+  }finally{
+    btn.disabled = false; btn.textContent = '提交今日记录（存入 GitHub）';
   }
 };
 
-$('history').onclick = function(){
-  setResultHint('✓ 已生成查询指令，复制发给助手，我来查全部历史记录：');
-  $('resultText').value = '请帮我查询我所有的历史打卡记录（按日期列出，含用药与各项评分），并做个趋势小结。';
-  $('resultBox').classList.remove('hidden');
-  $('resultBox').scrollIntoView({behavior:'smooth',block:'center'});
-  toast('已生成查询指令，请复制发给我');
-};
+function parseBody(body){
+  const get = key => { const m = body.match(new RegExp('^'+key+'：(.+)$','m')); return m?m[1].trim():'—'; };
+  return { date:get('日期'), stool:get('便溏'), sweat:get('自汗盗汗'), energy:get('精神'),
+    thirst:get('口干'), sleep:get('睡眠'), mood:get('情绪'), dose:get('吃药次数') };
+}
+async function loadHistory(){
+  try{
+    const res = await fetch(API, {cache:'no-store'});
+    const data = await res.json();
+    if(!data.ok) throw new Error('读取失败');
+    const rows = (data.records||[]).map(r=>parseBody(r.body||''))
+      .sort((a,b)=> (b.date||'').localeCompare(a.date||''));
+    $('histBody').innerHTML = rows.length
+      ? rows.map(r=>`<tr><td>${r.date}</td><td>${r.stool}</td><td>${r.sweat}</td><td>${r.energy}</td><td>${r.thirst}</td><td>${r.sleep}</td><td>${r.mood}</td><td>${r.dose}</td></tr>`).join('')
+      : '<tr><td colspan="8">暂无记录</td></tr>';
+    $('syncInfo').textContent = `☁️ 已从 GitHub 同步 ${rows.length} 条记录`;
+  }catch(e){
+    $('syncInfo').textContent = '同步失败：' + e.message;
+  }
+}
+$('refresh').onclick = loadHistory;
+loadHistory();
 </script>
 </body>
 </html>
