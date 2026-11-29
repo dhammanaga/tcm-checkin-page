@@ -191,10 +191,35 @@ $('save').onclick = async function(){
   }
 };
 
+// 云函数在分片传输时可能把中文字符拆断 → 变成 U+FFFD（黑色菱形问号）。
+// 由于这些字段都是固定枚举，按等级数字+残留字即可完整还原，不依赖后端重新部署。
+const ENUM = {
+  stool: {1:'1 严重泄泻',2:'2 常溏',3:'3 稀溏',4:'4 偏软',5:'5 成形正常'},
+  sweat: {1:'1 大汗不止',2:'2 稍动即汗',3:'3 常汗',4:'4 偶汗',5:'5 基本不出'},
+  energy:{1:'1 睡10h仍累',2:'2 常困',3:'3 易疲',4:'4 尚可',5:'5 精神好'},
+  thirst:{1:'1 不停喝水',2:'2 多饮',3:'3 常渴',4:'4 微渴',5:'5 不渴'},
+  sleep: {1:'1 难入睡',2:'2 差',3:'3 易醒',4:'4 尚可',5:'5 安睡'},
+  mood:  {1:'1 兴趣缺、想躲起来',2:'2 低落易疲',3:'3 略闷',4:'4 平稳',5:'5 轻松愉快'},
+  dose:  {1:'1 次',2:'2 次',3:'3 次及以上'}
+};
+function clean(s){
+  if(!s) return '—';
+  return String(s).replace(/\uFFFD/g,'').replace(/[\u0000-\u001F\u007F]/g,'').trim() || '—';
+}
+function restore(key, raw){
+  const s = clean(raw);
+  if(s === '—') return s;
+  const m = s.match(/^\s*([1-5])/);   // 取等级数字
+  if(m && ENUM[key] && ENUM[key][m[1]]) return ENUM[key][m[1]];
+  return s;                            // 日期等非枚举字段，clean 后原样返回
+}
 function parseBody(body){
-  const get = key => { const m = body.match(new RegExp('^'+key+'：(.+)$','m')); return m?m[1].trim():'—'; };
-  return { date:get('日期'), stool:get('便溏'), sweat:get('自汗盗汗'), energy:get('精神'),
-    thirst:get('口干'), sleep:get('睡眠'), mood:get('情绪'), dose:get('吃药次数') };
+  const get = (key,label) => { const m = body.match(new RegExp('^'+label+'：(.+)$','m')); return restore(key, m?m[1]:'—'); };
+  return {
+    date:  get('date','日期'),
+    stool: get('stool','便溏'), sweat:get('sweat','自汗盗汗'), energy:get('energy','精神'),
+    thirst:get('thirst','口干'), sleep:get('sleep','睡眠'), mood:get('mood','情绪'), dose:get('dose','吃药次数')
+  };
 }
 async function loadHistory(){
   try{
