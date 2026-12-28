@@ -52,6 +52,8 @@
   th{background:#faf8f3;color:var(--muted)}
   .hist-wrap{max-height:340px;overflow:auto}
   .sync{font-size:11px;color:var(--accent2);text-align:right;margin-bottom:6px}
+  .autofill{font-size:11px;color:var(--accent2);background:#f2f8f5;border:1px solid #d6eae2;
+    border-radius:8px;padding:6px 9px;margin:0 0 10px}
 </style>
 </head>
 <body>
@@ -67,6 +69,7 @@
 
 <div class="card">
   <h2>📋 今日记录</h2>
+  <div class="autofill" id="autofillInfo"></div>
   <label>日期<span class="hint">默认今天</span></label>
   <input type="date" id="date">
 
@@ -151,6 +154,37 @@ function picked(name, fb){ const el=document.querySelector('input[name='+name+']
 function val(id){ return $(id).value; }
 $('date').value = today();
 
+// 记住上次提交的表单：次日打开自动回填，无需改动时直接点提交即可
+const LS_KEY = 'tcm_checkin_last_form';
+const VALID_MEDS = [...document.querySelectorAll('#meds input')].map(c=>c.value);
+function saveLastForm(p){
+  try{ localStorage.setItem(LS_KEY, JSON.stringify(p)); }catch(e){}
+}
+function loadLastForm(){
+  let p = null;
+  try{ p = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); }catch(e){}
+  if(!p || typeof p !== 'object'){
+    $('autofillInfo').textContent = '首次填写：本次提交后会自动记住，次日可直接提交';
+    return;
+  }
+  const meds = Array.isArray(p.meds) ? p.meds.filter(v=>VALID_MEDS.includes(v)) : [];
+  document.querySelectorAll('#meds input').forEach(c=>{ c.checked = meds.includes(c.value); });
+  const setRadio = (name, v) => {
+    const el = [...document.querySelectorAll('input[name="'+name+'"]')].find(x=>x.value===v);
+    if(el) el.checked = true;
+  };
+  if(p.dose) setRadio('dose', p.dose);
+  if(p.palp) setRadio('palp', p.palp);
+  if(p.light) setRadio('light', p.light);
+  ['stool','sweat','energy','thirst','sleep','mood'].forEach(id=>{
+    if(p[id] && $(id).querySelector('option[value="'+p[id]+'"]')) $(id).value = p[id];
+  });
+  // 备注属当日特例，不自动带入，避免昨日症状被重复记录
+  $('note').value = '';
+  $('autofillInfo').textContent = '✓ 已沿用上次填写（日期已更新为今天，可改动；备注不自动带入）';
+}
+loadLastForm();
+
 function collect(){
   return {
     date: val('date') || today(),
@@ -174,6 +208,7 @@ $('save').onclick = async function(){
     });
     const data = await res.json();
     if(data.ok){
+      saveLastForm(payload);
       toast((data.updated ? '✓ 已更新' : '✓ 已存入 GitHub') + ' · ' + payload.date, 3200);
       await loadHistory();
     } else {
